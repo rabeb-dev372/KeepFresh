@@ -1,37 +1,70 @@
 package com.rabeb.keepfresh.ui.fridge
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.rabeb.keepfresh.data.local.ExpiryType
 import com.rabeb.keepfresh.data.local.Product
 import com.rabeb.keepfresh.data.local.ProductStatus
+import com.rabeb.keepfresh.data.repository.FridgeRepository
 import com.rabeb.keepfresh.util.DateUtils
 import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * ViewModel de l'écran "Mon frigo" (MVVM).
- * Expose un StateFlow<FridgeUiState> immuable et traite les actions utilisateur
- * (filtrage, recherche, ajustement de quantité, consommation/gaspillage).
- */
-class FridgeViewModel : ViewModel() {
+class FridgeViewModel(
+    private val repository: FridgeRepository
+) : ViewModel() {
 
-    // Source de vérité interne des produits actifs (remplacée par Room/Repository à l'étape suivante).
-    private val _products = MutableStateFlow(seedProducts())
-
-    // État exposé en lecture seule à FridgeScreen.
     private val _uiState = MutableStateFlow(FridgeUiState(isLoading = true))
     val uiState: StateFlow<FridgeUiState> = _uiState.asStateFlow()
 
+    private var latestProducts: List<Product> = emptyList()
+
     init {
-        // Recalcule l'état initial dès la création du ViewModel.
-        refreshUiState()
+        viewModelScope.launch {
+            repository.seedIfEmpty(seedProducts())
+            repository.observeProducts().collectLatest { products ->
+                latestProducts = products
+                refreshUiState()
+            }
+        }
+    }
+
+    fun addProduct(
+        name: String,
+        quantity: Int,
+        expiryDateMillis: Long,
+        expiryType: ExpiryType = ExpiryType.DLC,
+        barcode: String? = null
+    ): Boolean {
+        val cleanedName = name.trim()
+        if (cleanedName.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Veuillez saisir un nom de produit.") }
+            return false
+        }
+        val safeQuantity = quantity.coerceAtLeast(1)
+        val cleanedBarcode = barcode?.trim()?.takeIf { it.isNotEmpty() }
+
+        val newProduct = Product(
+            barcode = cleanedBarcode,
+            name = cleanedName,
+            quantity = safeQuantity,
+            expiryDateMillis = expiryDateMillis,
+            expiryType = expiryType,
+            status = ProductStatus.ACTIVE
+        )
+
+        viewModelScope.launch {
+            repository.addProduct(newProduct)
+        }
+        return true
     }
 
     fun onFilterSelected(filter: FridgeFilter) {
@@ -51,47 +84,37 @@ class FridgeViewModel : ViewModel() {
     }
 
     fun updateQuantity(productId: Long, delta: Int) {
-        _products.update { list ->
-            list.mapNotNull { product ->
-                if (product.id != productId) {
-                    product
-                } else {
-                    val newQty = product.quantity + delta
-                    if (newQty <= 0) null else product.copy(quantity = newQty)
-                }
+        val current = latestProducts.firstOrNull { it.id == productId } ?: return
+        val newQty = current.quantity + delta
+        viewModelScope.launch {
+            if (newQty <= 0) {
+                repository.updateStatus(productId, ProductStatus.CONSUMED)
+            } else {
+                repository.updateQuantity(productId, newQty)
             }
         }
-        refreshUiState()
     }
 
     fun markProductStatus(productId: Long, newStatus: ProductStatus) {
-        _products.update { list ->
-            list.map { product ->
-                if (product.id == productId) product.copy(status = newStatus) else product
-            }
+        viewModelScope.launch {
+            repository.updateStatus(productId, newStatus)
         }
-        refreshUiState()
     }
 
     fun consumeError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
 
-    /**
-     * Calcule les badges, compteurs et filtres hors du Main Thread (Dispatchers.Default).
-     */
     private fun refreshUiState() {
         val currentState = _uiState.value
-        val sourceProducts = _products.value
+        val sourceProducts = latestProducts
         val nowMillis = System.currentTimeMillis()
         val offsetMillis = TimeZone.getDefault().getOffset(nowMillis).toLong()
 
         viewModelScope.launch {
             val computed = withContext(Dispatchers.Default) {
-                // On ne garde dans le frigo que les produits actifs.
                 val activeProducts = sourceProducts.filter { it.status == ProductStatus.ACTIVE }
 
-                // Transformation en éléments UI enrichis avec DateUtils.
                 val allUiItems = activeProducts.map { product ->
                     val days = DateUtils.daysUntilExpiry(
                         expiryDateMillis = product.expiryDateMillis,
@@ -122,19 +145,17 @@ class FridgeViewModel : ViewModel() {
                         isExpiringSoon = expiringSoon,
                         isExpired = expired
                     )
-                }.sortedBy { it.daysRemaining } // Les plus urgents en premier.
+                }.sortedBy { it.daysRemaining }
 
                 val expiringCount = allUiItems.count { it.isExpiringSoon }
                 val expiredCount = allUiItems.count { it.isExpired }
 
-                // Application du filtre d'onglet.
                 val byFilter = when (currentState.selectedFilter) {
                     FridgeFilter.ALL -> allUiItems
                     FridgeFilter.EXPIRING_SOON -> allUiItems.filter { it.isExpiringSoon }
                     FridgeFilter.EXPIRED -> allUiItems.filter { it.isExpired }
                 }
 
-                // Application de la recherche texte (nom ou code-barres).
                 val query = currentState.searchQuery.trim()
                 val finalItems = if (query.isEmpty()) {
                     byFilter
@@ -175,7 +196,6 @@ class FridgeViewModel : ViewModel() {
         val now = System.currentTimeMillis()
         return listOf(
             Product(
-                id = 1L,
                 barcode = "3017620422003",
                 name = "Lait demi-écrémé",
                 quantity = 1,
@@ -183,7 +203,6 @@ class FridgeViewModel : ViewModel() {
                 expiryType = ExpiryType.DLC
             ),
             Product(
-                id = 2L,
                 barcode = null,
                 name = "Yaourts nature",
                 quantity = 4,
@@ -191,7 +210,6 @@ class FridgeViewModel : ViewModel() {
                 expiryType = ExpiryType.DLC
             ),
             Product(
-                id = 3L,
                 barcode = "5449000000996",
                 name = "Fromage râpé",
                 quantity = 1,
@@ -199,5 +217,15 @@ class FridgeViewModel : ViewModel() {
                 expiryType = ExpiryType.DLC
             )
         )
+    }
+
+    companion object {
+        fun factory(repository: FridgeRepository): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return FridgeViewModel(repository) as T
+                }
+            }
     }
 }

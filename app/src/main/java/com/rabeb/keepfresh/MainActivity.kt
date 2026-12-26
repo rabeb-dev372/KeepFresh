@@ -7,6 +7,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.rabeb.keepfresh.data.local.KeepFreshDatabase
+import com.rabeb.keepfresh.data.repository.FridgeRepository
 import com.rabeb.keepfresh.ui.AppNavigation
 import com.rabeb.keepfresh.ui.fridge.FridgeScreen
 import com.rabeb.keepfresh.ui.fridge.FridgeViewModel
@@ -14,8 +16,11 @@ import com.rabeb.keepfresh.ui.theme.KeepFreshTheme
 
 class MainActivity : ComponentActivity() {
 
-    // ViewModel rattaché au cycle de vie de l'Activity (survit aux rotations d'écran).
-    private val fridgeViewModel: FridgeViewModel by viewModels()
+    private val fridgeViewModel: FridgeViewModel by viewModels {
+        val database = KeepFreshDatabase.getInstance(applicationContext)
+        val repository = FridgeRepository(database.productDao())
+        FridgeViewModel.factory(repository)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

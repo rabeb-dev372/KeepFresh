@@ -1,4 +1,25 @@
 package com.rabeb.keepfresh.data.local
 
-class ProductMappers {
-}
+fun ProductEntity.toDomain(): Product = Product(
+    id = id,
+    barcode = barcode,
+    name = name,
+    imageUrl = imageUrl,
+    quantity = quantity,
+    expiryDateMillis = expiryDateMillis,
+    expiryType = expiryType,
+    alertDaysBefore = alertDaysBefore,
+    status = status
+)
+
+fun Product.toEntity(): ProductEntity = ProductEntity(
+    id = id,
+    barcode = barcode,
+    name = name,
+    imageUrl = imageUrl,
+    quantity = quantity,
+    expiryDateMillis = expiryDateMillis,
+    expiryType = expiryType,
+    alertDaysBefore = alertDaysBefore,
+    status = status
+)

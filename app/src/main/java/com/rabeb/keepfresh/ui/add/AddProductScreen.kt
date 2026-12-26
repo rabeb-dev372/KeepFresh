@@ -52,11 +52,12 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import com.rabeb.keepfresh.data.local.ExpiryType
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddProductScreen(
-    onSave: (name: String, quantity: Int, expiryDateMillis: Long) -> Unit,
+    onSave: (name: String, quantity: Int, expiryDateMillis: Long, expiryType: ExpiryType) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -66,6 +67,8 @@ fun AddProductScreen(
     var showDatePicker by remember { mutableStateOf(false) }
     var triedToSave by remember { mutableStateOf(false) }
     val dateFormat = remember { SimpleDateFormat("d MMMM yyyy", Locale.FRENCH) }
+
+    var selectedExpiryType by rememberSaveable { mutableStateOf(ExpiryType.DLC) }
 
     val nameError = triedToSave && name.isBlank()
     val dateError = triedToSave && expiryMillis == null
@@ -84,9 +87,9 @@ fun AddProductScreen(
                 Button(
                     onClick = {
                         triedToSave = true
-                        val date = expiryMillis
-                        if (name.isNotBlank() && date != null) {
-                            onSave(name.trim(), quantity, date)
+                        val selectedDate = expiryMillis
+                        if (name.isNotBlank() && selectedDate != null) {
+                            onSave(name.trim(), quantity, selectedDate,selectedExpiryType)
                         }
                     },
                     modifier = Modifier
@@ -254,6 +257,10 @@ private fun localMidnightPlusDays(days: Int): Long {
 @Composable
 private fun AddProductScreenPreview() {
     KeepFreshTheme {
-        AddProductScreen(onSave = { _, _, _ -> }, onBack = {})
+        AddProductScreen(
+            onSave = { _, _, _, _ -> },
+            onBack = {}
+        )
     }
 }
+
